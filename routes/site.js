@@ -1,5 +1,4 @@
 const express = require('express');
-const nodemailer = require('nodemailer');
 const { Content, Program, GalleryItem, Message, Subscriber } = require('../models');
 const { paras, rateLimit, verifyCsrf } = require('../lib/helpers');
 
@@ -60,13 +59,19 @@ router.get('/programs/:slug', async (req, res, next) => {
 
 /* ---------- forms ---------- */
 async function notify(site, msg) {
-  if (!process.env.MAIL_USER || !process.env.MAIL_PASS || !site.notifyEmail) return;
-  const t = nodemailer.createTransport({ service: 'gmail', auth: { user: process.env.MAIL_USER, pass: process.env.MAIL_PASS } });
-  await t.sendMail({
-    from: process.env.MAIL_USER, to: site.notifyEmail, replyTo: msg.email,
-    subject: `New website message from ${msg.name.replace(/[\r\n]+/g, ' ')}`,
-    text: `From: ${msg.name} <${msg.email}>\nPhone: ${msg.phone || '-'}\n\n${msg.message}`,
+  const { MAIL_SERVICE_URL, MAIL_SERVICE_SECRET } = process.env;
+  if (!MAIL_SERVICE_URL || !MAIL_SERVICE_SECRET || !site.notifyEmail) return;
+  const res = await fetch(MAIL_SERVICE_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Internal-Auth': MAIL_SERVICE_SECRET },
+    signal: AbortSignal.timeout(30000),
+    body: JSON.stringify({
+      to: site.notifyEmail, replyTo: msg.email, fromName: `${site.siteName || 'Website'} – contact form`,
+      subject: `New website message from ${msg.name.replace(/[\r\n]+/g, ' ')}`,
+      text: `From: ${msg.name} <${msg.email}>\nPhone: ${msg.phone || '-'}\n\n${msg.message}`,
+    }),
   });
+  if (!res.ok) throw new Error(`mail service returned ${res.status}: ${await res.text()}`);
 }
 
 router.post('/contact', rateLimit({ windowMs: 10 * 60 * 1000, max: 6 }), verifyCsrf, async (req, res, next) => {
